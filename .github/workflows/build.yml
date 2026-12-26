@@ -1,1 +1,33 @@
+name: Build STOMP VST3 (Windows x64)
 
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout STOMP
+        uses: actions/checkout@v4
+
+      - name: Checkout JUCE 7.0.12
+        uses: actions/checkout@v4
+        with:
+          repository: juce-framework/JUCE
+          ref: 7.0.12
+          path: JUCE
+
+      - name: Configure CMake
+        run: cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build VST3
+        run: cmake --build build --config Release --target STOMP_VST3 --parallel
+
+      - name: Upload VST3 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: STOMP-VST3-Win64
+          path: build/STOMP_artefacts/Release/VST3/STOMP.vst3
