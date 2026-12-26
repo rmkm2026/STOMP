@@ -178,6 +178,7 @@ StompProcessor::StompProcessor()
         lastPedalId[static_cast<size_t> (i)] = (i == 0) ? rmkm::stomp::PedalId::Wah
                                                         : rmkm::stomp::PedalId::Empty;
         slotResetPending[static_cast<size_t> (i)].store (false, std::memory_order_relaxed);
+        slotPresetNames[static_cast<size_t> (i)] = "Default";
     }
 
     dryBuf.setSize (2, kDefaultScratchCap, false, true, false);
@@ -469,6 +470,7 @@ void StompProcessor::setSlotPedal (int slotIdx, rmkm::stomp::PedalId pedalId)
 
     if (pedalId == rmkm::stomp::PedalId::Wah)
         slotResetPending[static_cast<size_t> (slotIdx)].store (true, std::memory_order_release);
+    slotPresetNames[static_cast<size_t> (slotIdx)] = "Default";
 }
 
 void StompProcessor::swapSlots (int slotA, int slotB)
@@ -506,7 +508,7 @@ void StompProcessor::swapSlots (int slotA, int slotB)
     undoManager.beginNewTransaction ("Swap Slots");
     apply (slotA, snapB);
     apply (slotB, snapA);
-
+std::swap (slotPresetNames[static_cast<size_t> (slotA)], slotPresetNames[static_cast<size_t> (slotB)]);
     if (typesChanged)
     {
         slotResetPending[static_cast<size_t> (slotA)].store (true, std::memory_order_release);
@@ -527,6 +529,7 @@ void StompProcessor::applyDefaultParams (bool wrapTransaction)
         p->endChangeGesture();
     }
     currentPresetName = "Default";
+    slotPresetNames.fill ("Default");
 }
 
 void StompProcessor::resetAllParams()
@@ -644,7 +647,158 @@ bool StompProcessor::deleteUserPreset (const juce::String& name)
         currentPresetName = "Default";
     return ok;
 }
+// =========================================================================
+//  Per-slot Pedal Presets (Default + User XML per pedal type)
+// =========================================================================
+rmkm::stomp::PedalId StompProcessor::getSlotPedal (int slotIdx) const noexcept
+{
+    if (slotIdx < 0 || slotIdx >= rmkm::stomp::kNumSlots)
+        return rmkm::stomp::PedalId::Empty;
+    const auto* ptr = slotPtrs[static_cast<size_t> (slotIdx)].pedalId;
+    const int raw = (ptr != nullptr) ? static_cast<int> (std::lround (ptr->load (std::memory_order_relaxed))) : 0;
+    return rmkm::stomp::pedalIdFromInt (raw);
+}
 
+juce::File StompProcessor::getPedalPresetDirectory (rmkm::stomp::PedalId pedalId) const
+{
+    if (pedalId != rmkm::stomp::PedalId::Wah)
+        return {};
+
+    auto dir = getPresetDirectory().getChildFile ("WAH");
+    if (!dir.exists())
+        dir.createDirectory();
+    return dir;
+}
+
+juce::StringArray StompProcessor::getSlotPresetList (int slotIdx) const
+{
+    juce::StringArray names;
+    const auto pid = getSlotPedal (slotIdx);
+    if (pid == rmkm::stomp::PedalId::Empty)
+        return names;
+
+    const auto dir = getPedalPresetDirectory (pid);
+    if (!dir.isDirectory())
+        return names;
+
+    for (const auto& entry : juce::RangedDirectoryIterator (dir, false, "*.xml"))
+        names.add (entry.getFile().getFileNameWithoutExtension());
+    names.sort (true);
+    return names;
+}
+
+juce::String StompProcessor::getSlotPresetName (int slotIdx) const
+{
+    if (slotIdx < 0 || slotIdx >= rmkm::stomp::kNumSlots)
+        return "Default";
+    const auto& s = slotPresetNames[static_cast<size_t> (slotIdx)];
+    return s.isEmpty() ? juce::String ("Default") : s;
+}
+
+bool StompProcessor::saveSlotPreset (int slotIdx, const juce::String& name)
+{
+    const auto pid = getSlotPedal (slotIdx);
+    if (pid != rmkm::stomp::PedalId::Wah)
+        return false;
+
+    const auto cleanName = juce::File::createLegalFileName (name.trim());
+    if (cleanName.isEmpty() || cleanName.equalsIgnoreCase ("Default"))
+        return false;
+
+    juce::XmlElement xml ("StompPedalPreset");
+    xml.setAttribute ("stateVersion", rmkm::stomp::kStateVersion);
+    xml.setAttribute ("pedalId", static_cast<int> (pid));
+    xml.setAttribute ("presetName", cleanName);
+
+    for (const char* baseId : kWahBaseIds)
+    {
+        const float val = rmkm::stomp::loadParamRaw (
+            apvts, rmkm::stomp::slotParamId (slotIdx, baseId), 0.0f);
+        auto* pEl = xml.createNewChildElement ("PARAM");
+        pEl->setAttribute ("id", baseId);
+        pEl->setAttribute ("value", static_cast<double> (val));
+    }
+
+    const auto file = getPedalPresetDirectory (pid).getChildFile (cleanName + ".xml");
+    if (file.replaceWithText (xml.toString()))
+    {
+        slotPresetNames[static_cast<size_t> (slotIdx)] = cleanName;
+        return true;
+    }
+    return false;
+}
+
+bool StompProcessor::loadSlotPreset (int slotIdx, const juce::String& name)
+{
+    const auto pid = getSlotPedal (slotIdx);
+    if (pid != rmkm::stomp::PedalId::Wah)
+        return false;
+
+    if (name.equalsIgnoreCase ("Default"))
+    {
+        undoManager.beginNewTransaction ("Load Pedal Preset");
+        for (const char* baseId : kWahBaseIds)
+        {
+            if (auto* p = apvts.getParameter (rmkm::stomp::slotParamId (slotIdx, baseId)))
+            {
+                p->beginChangeGesture();
+                p->setValueNotifyingHost (p->getDefaultValue());
+                p->endChangeGesture();
+            }
+        }
+        slotPresetNames[static_cast<size_t> (slotIdx)] = "Default";
+        return true;
+    }
+
+    const auto cleanName = juce::File::createLegalFileName (name.trim());
+    const auto file = getPedalPresetDirectory (pid).getChildFile (cleanName + ".xml");
+    if (!file.existsAsFile())
+        return false;
+
+    if (auto xml = juce::XmlDocument::parse (file))
+    {
+        if (xml->hasTagName ("StompPedalPreset")
+            && xml->getIntAttribute ("pedalId", -1) == static_cast<int> (pid))
+        {
+            undoManager.beginNewTransaction ("Load Pedal Preset");
+            for (auto* pEl = xml->getFirstChildElement(); pEl != nullptr; pEl = pEl->getNextElement())
+            {
+                if (!pEl->hasTagName ("PARAM"))
+                    continue;
+                const auto baseId = pEl->getStringAttribute ("id");
+                if (baseId.isEmpty())
+                    continue;
+                const float val = static_cast<float> (pEl->getDoubleAttribute ("value", 0.0));
+                rmkm::stomp::setParamPlain (
+                    apvts, rmkm::stomp::slotParamId (slotIdx, baseId.toRawUTF8()), val, true);
+            }
+            slotPresetNames[static_cast<size_t> (slotIdx)] = cleanName;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool StompProcessor::deleteSlotPreset (int slotIdx, const juce::String& name)
+{
+    const auto pid = getSlotPedal (slotIdx);
+    if (pid == rmkm::stomp::PedalId::Empty)
+        return false;
+
+    const auto cleanName = juce::File::createLegalFileName (name.trim());
+    const auto file = getPedalPresetDirectory (pid).getChildFile (cleanName + ".xml");
+    if (!file.existsAsFile())
+        return false;
+
+    const bool ok = file.deleteFile();
+    if (ok)
+    {
+        for (int i = 0; i < rmkm::stomp::kNumSlots; ++i)
+            if (getSlotPedal (i) == pid && slotPresetNames[static_cast<size_t> (i)].equalsIgnoreCase (cleanName))
+                slotPresetNames[static_cast<size_t> (i)] = "Default";
+    }
+    return ok;
+}
 // =========================================================================
 //  Telemetry Accessors
 // =========================================================================
@@ -684,7 +838,8 @@ void StompProcessor::getStateInformation (juce::MemoryBlock& destData)
     root.setAttribute ("stateVersion", rmkm::stomp::kStateVersion);
     root.setAttribute ("activeCompareSlot", activeCompareSlot);
     root.setAttribute ("currentPresetName", currentPresetName);
-
+for (int i = 0; i < rmkm::stomp::kNumSlots; ++i)
+        root.setAttribute ("slotPresetName" + juce::String (i), slotPresetNames[static_cast<size_t> (i)]);
     if (auto apvtsXml = apvts.copyState().createXml())
         root.addChildElement (apvtsXml.release());
 
@@ -718,7 +873,8 @@ void StompProcessor::setStateInformation (const void* data, int sizeInBytes)
         activeCompareSlot = juce::jlimit (0, rmkm::stomp::kNumCompare - 1,
                                           xml->getIntAttribute ("activeCompareSlot", 0));
         currentPresetName = xml->getStringAttribute ("currentPresetName", "Default");
-
+for (int i = 0; i < rmkm::stomp::kNumSlots; ++i)
+            slotPresetNames[static_cast<size_t> (i)] = xml->getStringAttribute ("slotPresetName" + juce::String (i), "Default");
         if (auto* apvtsXml = xml->getChildByName (paramsTag))
         {
             const auto vt = juce::ValueTree::fromXml (*apvtsXml);
