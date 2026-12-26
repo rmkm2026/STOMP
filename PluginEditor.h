@@ -41,7 +41,9 @@ public:
 
 private:
     void openPedalMenu (juce::Component* target);
-
+void openPresetMenu (juce::Component* target);
+    void openPresetSaveBox();
+    void closePresetSaveBox();
     StompProcessor& proc;
     int slotIndex = 0;
     stomp::PedalId currentPedal = stomp::PedalId::Empty;
@@ -53,7 +55,7 @@ private:
     FlatBtn btnEmptyLoad { "+ LOAD WAH", kAccentDim, kAccent, kText };
 
     std::unique_ptr<WahModuleView> wahView;
-
+std::unique_ptr<juce::TextEditor> presetSaveEditor;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SlotCard)
 };
 
