@@ -37,18 +37,18 @@ juce_generate_juce_header(STOMP)
 
 target_sources(STOMP
     PRIVATE
-        Source/WahDsp.h
-        Source/StompCommon.h
-        Source/WahModuleView.h
-        Source/PluginProcessor.h
-        Source/PluginProcessor.cpp
-        Source/PluginEditor.h
-        Source/PluginEditor.cpp
+        WahDsp.h
+        StompCommon.h
+        WahModuleView.h
+        PluginProcessor.h
+        PluginProcessor.cpp
+        PluginEditor.h
+        PluginEditor.cpp
 )
 
 target_include_directories(STOMP
     PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/Source
+        ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
 target_compile_definitions(STOMP
