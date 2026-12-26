@@ -11,10 +11,10 @@ SlotCard::SlotCard (StompProcessor& p, int idx)
     setMouseCursor (juce::MouseCursor::NormalCursor);
 
     btnPedal.setFontSize (10.5f, true);
-    btnPedal.onClick = [this]() { openPedalMenu (&btnPedal); };
-    btnPedal.onRightClick = [this]() { openPedalMenu (&btnPedal); };
-    addAndMakeVisible (btnPedal);
-
+    btnPedal.onClick = [this]() { openPresetMenu (&btnPedal); };
+    btnPedal.onRightClick = [this]() { openPresetMenu (&btnPedal); };
+    addChildComponent (btnPedal);
+   
     btnClear.setFontSize (10.5f, true);
     btnClear.onClick = [this]()
     {
@@ -32,34 +32,34 @@ SlotCard::SlotCard (StompProcessor& p, int idx)
 
     updateFromState (proc.getCurrentSampleRate());
 }
-
 void SlotCard::updateFromState (double sampleRate)
 {
     const auto idStr = stomp::slotParamId (slotIndex, stomp::masterIds::pedalKey);
     const int rawPid = static_cast<int> (std::lround (stomp::loadParamRaw (proc.apvts, idStr, 0.0f)));
     const auto pid   = stomp::pedalIdFromInt (rawPid);
 
+    const bool isWah = (pid == stomp::PedalId::Wah);
     if (pid != currentPedal)
     {
         currentPedal = pid;
-        const bool isWah = (pid == stomp::PedalId::Wah);
-        wahView->setVisible (isWah);
-        btnClear.setVisible (isWah);
-        btnEmptyLoad.setVisible (!isWah);
-        btnPedal.setText (isWah ? "WAH v" : "Empty v");
-        btnPedal.setActive (isWah);
+        if (!isWah && presetSaveEditor != nullptr)
+            closePresetSaveBox();
         repaint();
     }
-    else
-    {
-        const bool isWah = (currentPedal == stomp::PedalId::Wah);
-        wahView->setVisible (isWah);
-        btnClear.setVisible (isWah);
-        btnEmptyLoad.setVisible (!isWah);
-    }
 
-    if (currentPedal == stomp::PedalId::Wah && wahView != nullptr)
-        wahView->updateTelemetry (proc.getSlotEnvPos (slotIndex), proc.getSlotInPkDb (slotIndex), sampleRate);
+    if (wahView != nullptr)
+        wahView->setVisible (isWah);
+    btnClear.setVisible (isWah);
+    btnPedal.setVisible (isWah);
+    btnEmptyLoad.setVisible (!isWah);
+
+    if (isWah)
+    {
+        btnPedal.setText (proc.getSlotPresetName (slotIndex) + " v");
+        btnPedal.setActive (true);
+        if (wahView != nullptr)
+            wahView->updateTelemetry (proc.getSlotEnvPos (slotIndex), proc.getSlotInPkDb (slotIndex), sampleRate);
+    }
 }
 
 void SlotCard::paint (juce::Graphics& g)
@@ -137,6 +137,8 @@ void SlotCard::paintOverChildren (juce::Graphics& g)
 void SlotCard::resized()
 {
     btnPedal.setBounds (46, 4, 140, 22);
+    if (presetSaveEditor != nullptr)
+        presetSaveEditor->setBounds (btnPedal.getBounds());
     btnClear.setBounds (getWidth() - 28, 4, 20, 22);
 
     const int bodyH = std::max (0, getHeight() - stomp::kSlotHeaderH);
@@ -230,7 +232,109 @@ void SlotCard::openPedalMenu (juce::Component* target)
                 sp->proc.swapSlots (sp->slotIndex, sp->slotIndex + 1);
         });
 }
+void SlotCard::openPresetMenu (juce::Component* target)
+{
+    if (currentPedal == stomp::PedalId::Empty)
+        return;
 
+    const auto curName = proc.getSlotPresetName (slotIndex);
+    const auto users   = proc.getSlotPresetList (slotIndex);
+
+    juce::PopupMenu menu;
+    menu.addItem (1, "Default", true, curName.equalsIgnoreCase ("Default"));
+
+    if (users.size() > 0)
+    {
+        menu.addSeparator();
+        for (int i = 0; i < users.size(); ++i)
+            menu.addItem (100 + i, users[i], true, curName == users[i]);
+    }
+
+    const bool canOverwrite = !curName.equalsIgnoreCase ("Default") && users.contains (curName);
+    menu.addSeparator();
+    menu.addItem (2, "Save Preset", canOverwrite);
+    menu.addItem (3, "Save Preset As...");
+
+    if (users.size() > 0)
+    {
+        juce::PopupMenu delMenu;
+        for (int i = 0; i < users.size(); ++i)
+            delMenu.addItem (500 + i, users[i]);
+        menu.addSubMenu ("Delete Preset", delMenu);
+    }
+
+    menu.showMenuAsync (
+        juce::PopupMenu::Options().withTargetComponent (target),
+        [sp = juce::Component::SafePointer<SlotCard> (this), users, curName] (int r)
+        {
+            if (sp == nullptr || r == 0) return;
+            if (r == 1)
+                sp->proc.loadSlotPreset (sp->slotIndex, "Default");
+            else if (r == 2)
+                sp->proc.saveSlotPreset (sp->slotIndex, curName);
+            else if (r == 3)
+                sp->openPresetSaveBox();
+            else if (r >= 100 && r < 500 && (r - 100) < users.size())
+                sp->proc.loadSlotPreset (sp->slotIndex, users[r - 100]);
+            else if (r >= 500 && (r - 500) < users.size())
+                sp->proc.deleteSlotPreset (sp->slotIndex, users[r - 500]);
+        });
+}
+
+void SlotCard::openPresetSaveBox()
+{
+    if (presetSaveEditor != nullptr)
+    {
+        presetSaveEditor->grabKeyboardFocus();
+        return;
+    }
+
+    presetSaveEditor = std::make_unique<juce::TextEditor>();
+    presetSaveEditor->setBounds (btnPedal.getBounds());
+    presetSaveEditor->setFont (uiFont (10.5f));
+    presetSaveEditor->setWantsKeyboardFocus (true);
+    presetSaveEditor->setSelectAllWhenFocused (true);
+    presetSaveEditor->setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff0c0f14));
+    presetSaveEditor->setColour (juce::TextEditor::textColourId, kText);
+    presetSaveEditor->setColour (juce::TextEditor::outlineColourId, kAccent);
+    presetSaveEditor->setColour (juce::TextEditor::focusedOutlineColourId, kAccent);
+    const auto cur = proc.getSlotPresetName (slotIndex);
+    presetSaveEditor->setText (cur.equalsIgnoreCase ("Default") ? "" : cur, false);
+
+    presetSaveEditor->onReturnKey = [this]()
+    {
+        if (presetSaveEditor != nullptr)
+        {
+            const auto name = presetSaveEditor->getText();
+            presetSaveEditor->onReturnKey = nullptr;
+            presetSaveEditor->onEscapeKey = nullptr;
+            proc.saveSlotPreset (slotIndex, name);
+        }
+        closePresetSaveBox();
+    };
+    presetSaveEditor->onEscapeKey = [this]() { closePresetSaveBox(); };
+
+    addAndMakeVisible (*presetSaveEditor);
+    presetSaveEditor->grabKeyboardFocus();
+    presetSaveEditor->selectAll();
+}
+
+void SlotCard::closePresetSaveBox()
+{
+    if (presetSaveEditor != nullptr)
+    {
+        presetSaveEditor->onReturnKey = nullptr;
+        presetSaveEditor->onEscapeKey = nullptr;
+    }
+    juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<SlotCard> (this)]()
+    {
+        if (sp != nullptr)
+        {
+            sp->presetSaveEditor.reset();
+            sp->repaint();
+        }
+    });
+}
 // =========================================================================
 //  StompHelpOverlay
 // =========================================================================
