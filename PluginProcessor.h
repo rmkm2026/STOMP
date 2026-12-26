@@ -158,7 +158,14 @@ public:
     bool loadPreset (const juce::String& name);
     bool deleteUserPreset (const juce::String& name);
     juce::String currentPresetName { "Default" };
-
+// Per-slot pedal presets (Default + user XML per pedal type)
+    rmkm::stomp::PedalId getSlotPedal (int slotIdx) const noexcept;
+    juce::File getPedalPresetDirectory (rmkm::stomp::PedalId pedalId) const;
+    juce::StringArray getSlotPresetList (int slotIdx) const;
+    juce::String getSlotPresetName (int slotIdx) const;
+    bool saveSlotPreset (int slotIdx, const juce::String& name);
+    bool loadSlotPreset (int slotIdx, const juce::String& name);
+    bool deleteSlotPreset (int slotIdx, const juce::String& name);
     // Telemetry getters (lock-free, read by UI timer)
     double getCurrentSampleRate() const noexcept { return currentSrHz.load (std::memory_order_relaxed); }
     float  getSlotEnvPos (int slotIdx) const noexcept;
@@ -200,7 +207,7 @@ private:
     std::array<rmkm::wah::WahDsp, rmkm::stomp::kNumSlots> wahDsp;
     std::array<rmkm::stomp::PedalId, rmkm::stomp::kNumSlots> lastPedalId {};
     std::array<std::atomic<bool>, rmkm::stomp::kNumSlots> slotResetPending {};
-
+std::array<juce::String, rmkm::stomp::kNumSlots> slotPresetNames {};
     // Preallocated scratch buffers (zero heap allocation in processBlock)
     static constexpr int kDefaultScratchCap = 4096;
     juce::AudioBuffer<float> dryBuf;
