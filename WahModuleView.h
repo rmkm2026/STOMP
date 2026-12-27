@@ -171,10 +171,14 @@ public:
         paintFreqGraph (g, graphRect, isOn);
 
         // 4. WAH label + LOW .. HIGH indicator track
-        g.setColour (kMuted);
-        g.setFont (uiFont (10.0f, true));
-        g.drawText ("WAH", 10, posLabelY, 60, 20, juce::Justification::centredLeft, false);
-        paintEnvTrack (g, envTrackRect, isOn);
+        if (activeMode != 1)
+        {
+            g.setColour (kMuted);
+            g.setFont (uiFont (10.0f, true));
+            g.drawText ("WAH", 10, posLabelY, 60, 20, juce::Justification::centredLeft, false);
+        }
+        if (activeMode != 0)
+            paintEnvTrack (g, envTrackRect, isOn);
 
         // 5. Contextual mode panel (hidden in MAN)
         if (activeMode == 1)
@@ -342,6 +346,8 @@ private:
         const bool isTrig = (activeMode == 2);
         tempoBox.setVisible (isAuto);
         tempoSld.setVisible (isAuto);
+        posBox.setVisible   (!isAuto);
+        posSld.setVisible   (!isAuto);
         thrBox.setVisible   (isTrig);
         thrSld.setVisible   (isTrig);
         atkBox.setVisible   (isTrig);
