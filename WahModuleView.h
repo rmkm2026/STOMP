@@ -553,7 +553,8 @@ private:
 
     NumBox     tempoBox { wah::kMinTempoBpm, wah::kMaxTempoBpm, wah::kDefTempoBpm };
     FlatSlider tempoSld { kAccent };
-
+FlatBtn btnSync { "SYNC", kAccentDim, kAccent, kText };
+    FlatBtn btnDiv  { "1/4 v", kAccentDim, kAccent, kText };
     NumBox thrBox { wah::kMinThrDb, wah::kMaxThrDb, wah::kDefThrDb };
                     FlatSlider thrSld { kAccent };
     NumBox atkBox { wah::kMinAtkMs, wah::kMaxAtkMs, wah::kDefAtkMs };
