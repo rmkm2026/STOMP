@@ -53,7 +53,35 @@ public:
         tempoSld.bindParam (apvts, id (wah::ids::tempo));
         addChildComponent (tempoBox);
         addChildComponent (tempoSld);
+btnSync.setFontSize (9.5f, true);
+        btnSync.onClick = [this, id]()
+        {
+            if (auto* p = apvts.getParameter (id (wah::ids::sync)))
+            {
+                const bool cur = p->getValue() > 0.5f;
+                p->beginChangeGesture();
+                p->setValueNotifyingHost (cur ? 0.0f : 1.0f);
+                p->endChangeGesture();
+            }
+        };
+        addChildComponent (btnSync);
 
+        btnDiv.setFontSize (9.5f, true);
+        btnDiv.onClick = [this, id]()
+        {
+            const int curDiv = juce::jlimit (0, 10, static_cast<int> (std::lround (rawVal (wah::ids::div, static_cast<float> (wah::kDefSyncDiv)))));
+            juce::PopupMenu menu;
+            const char* divs[11] = { "1/1", "1/2", "1/2.", "1/2T", "1/4", "1/4.", "1/4T", "1/8", "1/8.", "1/8T", "1/16" };
+            for (int d = 0; d < 11; ++d)
+                menu.addItem (d + 1, divs[d], true, d == curDiv);
+            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&btnDiv),
+                                [sp = juce::Component::SafePointer<WahModuleView> (this), id] (int res)
+            {
+                if (sp != nullptr && res >= 1 && res <= 11)
+                    stomp::setParamPlain (sp->apvts, id (wah::ids::div), static_cast<float> (res - 1), true);
+            });
+        };
+        addChildComponent (btnDiv);
         // TRIG context
         thrBox.setFormatter ([] (float v) { return stomp::fmtDb (v, false); });
         atkBox.setFormatter (stomp::fmtMs);
@@ -125,6 +153,7 @@ public:
         {
             activeMode = nextMode;
             syncModeVisibility();
+            resized();
         }
         for (int m = 0; m < 3; ++m)
             btnMode[m]->setActive (m == activeMode);
@@ -133,6 +162,12 @@ public:
         posSld.repaint();
         if (activeMode == 1)
         {
+            const bool isSync = rawVal (wah::ids::sync, 0.0f) > 0.5f;
+            const int curDiv  = juce::jlimit (0, 10, static_cast<int> (std::lround (rawVal (wah::ids::div, static_cast<float> (wah::kDefSyncDiv)))));
+            static constexpr const char* kDivLabels[11] = { "1/1", "1/2", "1/2.", "1/2T", "1/4", "1/4.", "1/4T", "1/8", "1/8.", "1/8T", "1/16" };
+            btnSync.setActive (isSync);
+            btnDiv.setText (juce::String (kDivLabels[curDiv]) + " v");
+            btnDiv.setActive (isSync);
             tempoBox.repaint();
             tempoSld.repaint();
         }
@@ -190,7 +225,7 @@ public:
 
             g.setColour (kMuted);
             g.setFont (uiFont (10.0f, true));
-            g.drawText ("TEMPO", ctxRect.getX() + 8, ctxRect.getY() + 18, 60, 22, juce::Justification::centredLeft, false);
+            g.drawText ("TEMPO", ctxRect.getX() + 8, ctxRect.getY() + 8, 60, 22, juce::Justification::centredLeft, false);
         }
         else if (activeMode == 2)
         {
@@ -281,12 +316,14 @@ public:
         posLabelY = 156;
         posBox.setBounds (getWidth() - padX - 84, posLabelY, 84, 20);
         posSld.setBounds (padX, posLabelY + 22, innerW, 18);
-        envTrackRect = juce::Rectangle<int> (padX, posLabelY + 42, innerW, 14);
+        envTrackRect = juce::Rectangle<int> (padX, activeMode == 1 ? 158 : (posLabelY + 42), innerW, 14);
 
-        // 5. Context panel (reserved height so layout stays steady across modes)
-        ctxRect = juce::Rectangle<int> (padX, 218, innerW, 88);
-        tempoBox.setBounds (ctxRect.getRight() - 8 - 88, ctxRect.getY() + 18, 88, 22);
-        tempoSld.setBounds (ctxRect.getX() + 8, ctxRect.getY() + 50, ctxRect.getWidth() - 16, 20);
+        // 5. Context panel (collapses in MAN, moves up in AUTO)
+        ctxRect = juce::Rectangle<int> (padX, activeMode == 1 ? 180 : 218, innerW, 88);
+        tempoBox.setBounds (ctxRect.getRight() - 8 - 88, ctxRect.getY() + 8, 88, 22);
+        tempoSld.setBounds (ctxRect.getX() + 8, ctxRect.getY() + 34, ctxRect.getWidth() - 16, 18);
+        btnSync.setBounds  (ctxRect.getX() + 8, ctxRect.getY() + 58, 88, 22);
+        btnDiv.setBounds   (ctxRect.getRight() - 8 - 88, ctxRect.getY() + 58, 88, 22);
 
         const int cPad = 6;
         const int cGap = 6;
@@ -298,7 +335,7 @@ public:
         relBox.setBounds (ctxRect.getX() + cPad + cw + cGap, ctxRect.getY() + 64, cw, 20);
 
         // 6. LOW / HIGH two-column block
-        lowHighTopY = 314;
+        lowHighTopY = (activeMode == 0) ? 210 : (ctxRect.getBottom() + 8);
         const int colGap = 8;
         const int colW   = (innerW - colGap) / 2; // 98 px (>= 76)
         const int lx     = padX;
@@ -324,6 +361,7 @@ public:
         mixSld.setBounds (padX, mixTopY + 21, innerW, 16);
 
         syncModeVisibility();
+        
     }
 
     void mouseDown (const juce::MouseEvent& e) override
@@ -345,6 +383,8 @@ private:
         const bool isAuto = (activeMode == 1);
         const bool isTrig = (activeMode == 2);
         tempoBox.setVisible (isAuto);
+        btnSync.setVisible (isAuto);
+        btnDiv.setVisible (isAuto);
         tempoSld.setVisible (isAuto);
         posBox.setVisible   (!isAuto);
         posSld.setVisible   (!isAuto);
