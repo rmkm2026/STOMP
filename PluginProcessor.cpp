@@ -92,8 +92,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout StompProcessor::createParame
         auto lbl = [i] (const char* name) { return "S" + juce::String (i + 1) + " " + name; };
 
         // Slot 0 starts with neutral WAH (0 dB gains / 0 dB output); Slots 1..4 start Empty
-        const int defPedal = (i == 0) ? static_cast<int> (PedalId::Wah)
-                                      : static_cast<int> (PedalId::Empty);
+        const int defPedal = static_cast<int> (PedalId::Empty);
 
         layout.add (std::make_unique<juce::AudioParameterChoice> (
             pId (masterIds::pedalKey), lbl ("Pedal"),
@@ -175,8 +174,7 @@ StompProcessor::StompProcessor()
 
     for (int i = 0; i < rmkm::stomp::kNumSlots; ++i)
     {
-        lastPedalId[static_cast<size_t> (i)] = (i == 0) ? rmkm::stomp::PedalId::Wah
-                                                        : rmkm::stomp::PedalId::Empty;
+        lastPedalId[static_cast<size_t> (i)] = rmkm::stomp::PedalId::Empty;
         slotResetPending[static_cast<size_t> (i)].store (false, std::memory_order_relaxed);
         slotPresetNames[static_cast<size_t> (i)] = "Default";
     }
