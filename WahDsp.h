@@ -252,15 +252,14 @@ struct SvfBellCoeffs
         const double safeQ    = clampd (q, 0.5, 20.0);
         const double safeGain = clampd (gainDb, -24.0, 24.0);
 
-        const bool isUnity = std::abs (safeGain) < 1.0e-6;
-        const double A     = isUnity ? 1.0 : std::pow (10.0, safeGain * 0.025);
-        const double g     = std::tan (kPi * fc / safeSr);
-        const double k     = 1.0 / (safeQ * A);
+        const double G = std::pow (10.0, safeGain * 0.05);
+        const double g = std::tan (kPi * fc / safeSr);
+        const double k = 1.0 / safeQ;
 
         a1 = 1.0 / (1.0 + g * (g + k));
         a2 = g * a1;
         a3 = g * a2;
-        m1 = isUnity ? 0.0 : (k * (A * A - 1.0));
+        m1 = k * G;
     }
 };
 
@@ -282,7 +281,7 @@ struct SvfBellState
         const double v2 = ic2eq + c.a2 * ic1eq + c.a3 * v3;
         ic1eq = flushDenormal (2.0 * v1 - ic1eq);
         ic2eq = flushDenormal (2.0 * v2 - ic2eq);
-        return v0 + c.m1 * v1;
+        return c.m1 * v1;
     }
 };
 
@@ -294,18 +293,16 @@ inline double evalPeakMagDb (double testFreqHz, double sr, double fcHz, double q
     const double fc       = clampd (fcHz, 20.0, safeSr * 0.45);
     const double safeQ    = clampd (q, 0.5, 20.0);
     const double safeGain = clampd (gainDb, -24.0, 24.0);
-    if (std::abs (safeGain) < 1.0e-6)
-        return 0.0;
 
-    const double A   = std::pow (10.0, safeGain * 0.025);
-    const double k   = 1.0 / (safeQ * A);
+    const double G   = std::pow (10.0, safeGain * 0.05);
+    const double k   = 1.0 / safeQ;
     const double gc  = std::tan (kPi * fc / safeSr);
     const double u   = std::tan (kPi * f / safeSr) / gc;
     const double d   = 1.0 - u * u;
     const double ku  = k * u;
-    const double num = d * d + (A * A * ku) * (A * A * ku);
+    const double num = (G * ku) * (G * ku);
     const double den = d * d + ku * ku;
-    return (den > 0.0 && num > 0.0) ? (10.0 * std::log10 (num / den)) : 0.0;
+    return (den > 0.0 && num > 0.0) ? (10.0 * std::log10 (num / den)) : -100.0;
 }
 
 // =========================================================================
