@@ -62,6 +62,8 @@ public:
         atkBox.bindParam (apvts, id (wah::ids::atk));
         relBox.bindParam (apvts, id (wah::ids::rel));
         addChildComponent (thrBox);
+        thrSld.bindParam (apvts, id (wah::ids::thr));
+        addChildComponent (thrSld);
         addChildComponent (atkBox);
         addChildComponent (relBox);
 
@@ -137,6 +139,7 @@ public:
         else if (activeMode == 2)
         {
             thrBox.repaint();
+            thrSld.repaint();
             atkBox.repaint();
             relBox.repaint();
         }
@@ -284,10 +287,11 @@ public:
         const int cPad = 6;
         const int cGap = 6;
         const int cw   = (ctxRect.getWidth() - cPad * 2 - cGap) / 2; // 93 px (>= 76)
-        inReadoutRect = juce::Rectangle<int> (ctxRect.getX() + cPad, ctxRect.getY() + 6, cw, 34);
-        thrBox.setBounds (ctxRect.getX() + cPad + cw + cGap, ctxRect.getY() + 18, cw, 22);
-        atkBox.setBounds (ctxRect.getX() + cPad,             ctxRect.getY() + 58, cw, 22);
-        relBox.setBounds (ctxRect.getX() + cPad + cw + cGap, ctxRect.getY() + 58, cw, 22);
+        inReadoutRect = juce::Rectangle<int> (ctxRect.getX() + cPad, ctxRect.getY() + 4, cw, 32);
+        thrBox.setBounds (ctxRect.getX() + cPad + cw + cGap, ctxRect.getY() + 14, cw, 20);
+        thrSld.setBounds (ctxRect.getX() + cPad, ctxRect.getY() + 38, ctxRect.getWidth() - cPad * 2, 14);
+        atkBox.setBounds (ctxRect.getX() + cPad,             ctxRect.getY() + 64, cw, 20);
+        relBox.setBounds (ctxRect.getX() + cPad + cw + cGap, ctxRect.getY() + 64, cw, 20);
 
         // 6. LOW / HIGH two-column block
         lowHighTopY = 314;
@@ -339,6 +343,7 @@ private:
         tempoBox.setVisible (isAuto);
         tempoSld.setVisible (isAuto);
         thrBox.setVisible   (isTrig);
+        thrSld.setVisible   (isTrig);
         atkBox.setVisible   (isTrig);
         relBox.setVisible   (isTrig);
     }
@@ -504,6 +509,7 @@ private:
     FlatSlider tempoSld { kAccent };
 
     NumBox thrBox { wah::kMinThrDb, wah::kMaxThrDb, wah::kDefThrDb };
+                    FlatSlider thrSld { kAccent };
     NumBox atkBox { wah::kMinAtkMs, wah::kMaxAtkMs, wah::kDefAtkMs };
     NumBox relBox { wah::kMinRelMs, wah::kMaxRelMs, wah::kDefRelMs };
 
