@@ -40,22 +40,14 @@ static juce::ParameterID makeParamId (const juce::String& id)
     return juce::ParameterID (id, kStateVersion);
 }
 
-static const std::array<const char*, 15> kWahBaseIds = {
-    wah::ids::on,
-    wah::ids::mode,
-    wah::ids::pos,
-    wah::ids::tempo,
-    wah::ids::thr,
-    wah::ids::atk,
-    wah::ids::rel,
-    wah::ids::lowFreq,
-    wah::ids::lowQ,
-    wah::ids::lowGain,
-    wah::ids::highFreq,
-    wah::ids::highQ,
-    wah::ids::highGain,
-    wah::ids::out,
-    wah::ids::mix
+static const std::array<const char*, 17> kWahBaseIds =
+{
+    wah::ids::on, wah::ids::mode, wah::ids::pos, wah::ids::tempo,
+    wah::ids::sync, wah::ids::div,
+    wah::ids::thr, wah::ids::atk, wah::ids::rel,
+    wah::ids::lowFreq, wah::ids::lowQ, wah::ids::lowGain,
+    wah::ids::highFreq, wah::ids::highQ, wah::ids::highGain,
+    wah::ids::out, wah::ids::mix
 };
 
 } // namespace
@@ -112,7 +104,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout StompProcessor::createParame
         layout.add (std::make_unique<juce::AudioParameterFloat> (
             pId (wah::ids::tempo), lbl ("WAH Tempo"),
             makeLogRange (wah::kMinTempoBpm, wah::kMaxTempoBpm, 0.5f), wah::kDefTempoBpm));
+layout.add (std::make_unique<juce::AudioParameterBool> (
+            pId (wah::ids::sync), lbl ("WAH Sync"), false));
 
+        layout.add (std::make_unique<juce::AudioParameterChoice> (
+            pId (wah::ids::div), lbl ("WAH Div"),
+            juce::StringArray { "1/1", "1/2", "1/2.", "1/2T", "1/4", "1/4.", "1/4T", "1/8", "1/8.", "1/8T", "1/16" },
+            wah::kDefSyncDiv));
         layout.add (std::make_unique<juce::AudioParameterFloat> (
             pId (wah::ids::thr), lbl ("WAH Thr"),
             makeLinRange (wah::kMinThrDb, wah::kMaxThrDb, 0.1f), wah::kDefThrDb));
@@ -213,6 +211,8 @@ void StompProcessor::cacheParameterPointers() noexcept
         s.wah.mode     = get (wah::ids::mode);
         s.wah.pos      = get (wah::ids::pos);
         s.wah.tempo    = get (wah::ids::tempo);
+        s.wah.sync     = get (wah::ids::sync);
+        s.wah.div      = get (wah::ids::div);
         s.wah.thr      = get (wah::ids::thr);
         s.wah.atk      = get (wah::ids::atk);
         s.wah.rel      = get (wah::ids::rel);
@@ -311,7 +311,34 @@ void StompProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
         smMasterMix   = tgtMix;
         masterSnapped = true;
     }
-
+bool   hostValid   = false;
+    double hostBpm     = 120.0;
+    bool   hostPlaying = false;
+    double hostPpq     = 0.0;
+    if (auto* ph = getPlayHead())
+    {
+        if (const auto pos = ph->getPosition())
+        {
+            if (const auto bpmOpt = pos->getBpm())
+            {
+                if (std::isfinite (*bpmOpt) && *bpmOpt >= 1.0)
+                {
+                    hostValid = true;
+                    hostBpm   = *bpmOpt;
+                }
+            }
+            bool hasPpq = false;
+            if (const auto ppqOpt = pos->getPpqPosition())
+            {
+                if (std::isfinite (*ppqOpt))
+                {
+                    hostPpq = *ppqOpt;
+                    hasPpq  = true;
+                }
+            }
+            hostPlaying = hasPpq && pos->getIsPlaying();
+        }
+    }
     const int scratchCap = std::max (1, dryBuf.getNumSamples());
 
     // Process in chunks <= scratchCap to guarantee 0 allocations even on unexpected host block sizes
@@ -363,7 +390,11 @@ void StompProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
 
                 if (curPid == rmkm::stomp::PedalId::Wah)
                 {
-                    dsp.processBlock (wetL, isStereo ? wetR : nullptr, n, sp.wah);
+                    const double chunkPpq = (hostValid && hostPlaying && offset > 0)
+                    ? (hostPpq + (static_cast<double> (offset) / sr) * (hostBpm / 60.0))
+                    : hostPpq;
+                dsp.processBlock (wetL, isStereo ? wetR : nullptr, n, sp.wah,
+                                  hostValid, hostBpm, hostPlaying, chunkPpq);
                 }
             }
         }
@@ -480,7 +511,7 @@ void StompProcessor::swapSlots (int slotA, int slotB)
     struct SlotSnapshot
     {
         float pedalId = 0.0f;
-        std::array<float, 15> wahVals {};
+        std::array<float, 17> wahVals {};
     };
 
     auto capture = [this] (int idx) -> SlotSnapshot
