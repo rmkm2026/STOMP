@@ -67,7 +67,7 @@ btnSync.setFontSize (9.5f, true);
         addChildComponent (btnSync);
 
         btnDiv.setFontSize (9.5f, true);
-        btnDiv.onClick = [this, id]()
+        btnDiv.onClick = [self = juce::Component::SafePointer<WahModuleView> (this), id]()
         {
             const int curDiv = juce::jlimit (0, 10, static_cast<int> (std::lround (rawVal (wah::ids::div, static_cast<float> (wah::kDefSyncDiv)))));
             juce::PopupMenu menu;
@@ -75,7 +75,7 @@ btnSync.setFontSize (9.5f, true);
             for (int d = 0; d < 11; ++d)
                 menu.addItem (d + 1, divs[d], true, d == curDiv);
             menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&btnDiv),
-                                [sp = juce::Component::SafePointer<WahModuleView> (this), id] (int res)
+                                [sp = juce::Component::SafePointer<WahModuleView> (self), id] (int res)
             {
                 if (sp != nullptr && res >= 1 && res <= 11)
                     stomp::setParamPlain (sp->apvts, id (wah::ids::div), static_cast<float> (res - 1), true);
