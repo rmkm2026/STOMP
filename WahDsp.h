@@ -20,7 +20,17 @@ static constexpr float kDefPos        = 50.0f;
 static constexpr float kMinTempoBpm   = 1.0f;
 static constexpr float kMaxTempoBpm   = 300.0f;
 static constexpr float kDefTempoBpm   = 120.0f;
+static constexpr int   kNumSyncDivs   = 11;
+static constexpr int   kDefSyncDiv    = 4; // 1/4
 
+inline double syncDivToBeats (int divIdx) noexcept
+{
+    static constexpr double kBeats[kNumSyncDivs] = {
+        4.0, 2.0, 3.0, 4.0 / 3.0, 1.0, 1.5, 2.0 / 3.0, 0.5, 0.75, 1.0 / 3.0, 0.25
+    };
+    const int i = (divIdx < 0) ? 0 : (divIdx >= kNumSyncDivs ? (kNumSyncDivs - 1) : divIdx);
+    return kBeats[i];
+}
 static constexpr float kMinThrDb      = -60.0f;
 static constexpr float kMaxThrDb      = 0.0f;
 static constexpr float kDefThrDb      = -24.0f;
@@ -47,7 +57,7 @@ static constexpr float kMinGainDb     = -12.0f;
 static constexpr float kMaxGainDb     = 6.0f;
 static constexpr float kDefGainDb     = 0.0f;
 
-static constexpr float kMinOutDb      = 0.0f;
+static constexpr float kMinOutDb      = -24.0f;
 static constexpr float kMaxOutDb      = 30.0f;
 static constexpr float kDefOutDb      = 0.0f;
 
@@ -69,6 +79,8 @@ namespace ids
     static constexpr const char* mode     = "wah_mode";
     static constexpr const char* pos      = "wah_pos";
     static constexpr const char* tempo    = "wah_tempo";
+static constexpr const char* sync     = "wah_sync";
+    static constexpr const char* div      = "wah_div";
     static constexpr const char* thr      = "wah_thr";
     static constexpr const char* atk      = "wah_atk";
     static constexpr const char* rel      = "wah_rel";
@@ -152,6 +164,8 @@ struct WahParams
     WahMode mode     = WahMode::Man;
     float   pos      = kDefPos;
     float   tempoBpm = kDefTempoBpm;
+bool    sync     = false;
+    int     divIdx   = kDefSyncDiv;
     float   thrDb    = kDefThrDb;
     float   atkMs    = kDefAtkMs;
     float   relMs    = kDefRelMs;
@@ -171,6 +185,7 @@ struct WahParams
 
         pos      = sanitizeClamped (pos,      kDefPos,        kMinPos,      kMaxPos);
         tempoBpm = sanitizeClamped (tempoBpm, kDefTempoBpm,   kMinTempoBpm, kMaxTempoBpm);
+        divIdx   = (divIdx < 0 || divIdx >= kNumSyncDivs) ? kDefSyncDiv : divIdx;
         thrDb    = sanitizeClamped (thrDb,    kDefThrDb,      kMinThrDb,    kMaxThrDb);
         atkMs    = sanitizeClamped (atkMs,    kDefAtkMs,      kMinAtkMs,    kMaxAtkMs);
         relMs    = sanitizeClamped (relMs,    kDefRelMs,      kMinRelMs,    kMaxRelMs);
@@ -191,6 +206,8 @@ struct WahParamPtrs
     const std::atomic<float>* mode     = nullptr;
     const std::atomic<float>* pos      = nullptr;
     const std::atomic<float>* tempo    = nullptr;
+const std::atomic<float>* sync     = nullptr;
+    const std::atomic<float>* div      = nullptr;
     const std::atomic<float>* thr      = nullptr;
     const std::atomic<float>* atk      = nullptr;
     const std::atomic<float>* rel      = nullptr;
@@ -219,6 +236,11 @@ struct WahParamPtrs
         p.mode     = static_cast<WahMode> (modeIdx);
         p.pos      = loadF (pos,      kDefPos);
         p.tempoBpm = loadF (tempo,    kDefTempoBpm);
+        p.sync     = (sync != nullptr) ? (sync->load (std::memory_order_relaxed) > 0.5f) : false;
+        const float rawDiv = loadF (div, static_cast<float> (kDefSyncDiv));
+        p.divIdx   = std::isfinite (rawDiv)
+            ? static_cast<int> (std::lround (clampf (rawDiv, 0.0f, static_cast<float> (kNumSyncDivs - 1))))
+            : kDefSyncDiv;
         p.thrDb    = loadF (thr,      kDefThrDb);
         p.atkMs    = loadF (atk,      kDefAtkMs);
         p.relMs    = loadF (rel,      kDefRelMs);
@@ -360,12 +382,16 @@ public:
     float getEnvPos() const noexcept { return wahEnvPos.load (std::memory_order_relaxed); }
     float getInPkDb() const noexcept { return wahInPkDb.load (std::memory_order_relaxed); }
 
-    void processBlock (float* chL, float* chR, int numSamples, const WahParamPtrs& ptrs) noexcept
+   void processBlock (float* chL, float* chR, int numSamples, const WahParamPtrs& ptrs,
+                       bool hostValid = false, double hostBpm = 120.0,
+                       bool hostPlaying = false, double hostPpq = 0.0) noexcept
     {
-        processBlock (chL, chR, numSamples, ptrs.loadSafe());
+        processBlock (chL, chR, numSamples, ptrs.loadSafe(), hostValid, hostBpm, hostPlaying, hostPpq);
     }
 
-    void processBlock (float* chL, float* chR, int numSamples, const WahParams& rawParams) noexcept
+    void processBlock (float* chL, float* chR, int numSamples, const WahParams& rawParams,
+                       bool hostValid = false, double hostBpm = 120.0,
+                       bool hostPlaying = false, double hostPpq = 0.0) noexcept
     {
         if (chL == nullptr || numSamples <= 0)
             return;
@@ -443,7 +469,19 @@ public:
             lastMode  = p.mode;
         }
 
-        const double lfoPhaseInc = (static_cast<double> (p.tempoBpm) / 60.0) / sr;
+        const double divBeats    = syncDivToBeats (p.divIdx);
+        const bool   useHostBpm  = p.sync && hostValid && std::isfinite (hostBpm) && hostBpm >= 1.0;
+        const double effBpm      = useHostBpm ? clampd (hostBpm, 1.0, 999.0) : static_cast<double> (p.tempoBpm);
+        const double lfoPhaseInc = (p.sync ? ((effBpm / 60.0) / divBeats) : (effBpm / 60.0)) / sr;
+        if (p.mode == WahMode::Auto && p.sync && hostValid && hostPlaying && std::isfinite (hostPpq))
+        {
+            const double targetPhase = wrapUnitPhase (hostPpq / divBeats);
+            double dPhase = targetPhase - lfoPhase;
+            if (dPhase > 0.5)  dPhase -= 1.0;
+            if (dPhase < -0.5) dPhase += 1.0;
+            if (std::abs (dPhase) > 0.01)
+                lfoPhase = targetPhase;
+        }
         const double trigAtkInc  = 1.0 / (sr * (static_cast<double> (p.atkMs) * 0.001));
         const double trigRelInc  = 1.0 / (sr * (static_cast<double> (p.relMs) * 0.001));
         const float  thrDb       = p.thrDb;
@@ -599,7 +637,7 @@ private:
         if (std::abs (outDb - lastOutGainDb) > 1.0e-5)
         {
             lastOutGainDb = outDb;
-            outGainLin    = (outDb <= 1.0e-6) ? 1.0f : dbToLin (static_cast<float> (outDb));
+           outGainLin    = (std::abs (outDb) < 1.0e-6) ? 1.0f : dbToLin (static_cast<float> (outDb));
         }
     }
 
