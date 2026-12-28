@@ -69,12 +69,13 @@ btnSync.setFontSize (9.5f, true);
         btnDiv.setFontSize (9.5f, true);
         btnDiv.onClick = [self = juce::Component::SafePointer<WahModuleView> (this), id]()
         {
-            const int curDiv = juce::jlimit (0, 10, static_cast<int> (std::lround (rawVal (wah::ids::div, static_cast<float> (wah::kDefSyncDiv)))));
+           if (self == nullptr) return;
+            const int curDiv = juce::jlimit (0, 10, static_cast<int> (std::lround (self->rawVal (wah::ids::div, static_cast<float> (wah::kDefSyncDiv)))));
             juce::PopupMenu menu;
             const char* divs[11] = { "1/1", "1/2", "1/2.", "1/2T", "1/4", "1/4.", "1/4T", "1/8", "1/8.", "1/8T", "1/16" };
             for (int d = 0; d < 11; ++d)
                 menu.addItem (d + 1, divs[d], true, d == curDiv);
-            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&btnDiv),
+            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&self->btnDiv),
                                 [sp = juce::Component::SafePointer<WahModuleView> (self), id] (int res)
             {
                 if (sp != nullptr && res >= 1 && res <= 11)
